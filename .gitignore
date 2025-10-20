@@ -1,1 +1,28 @@
+# Node modules
 node_modules/
+
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Runtime data
+pids
+*.pid
+*.seed
+*.pid.lock
+
+jspm_packages/
+.npm
+
+# dotenv environment variables file
+.env
+.env.test
+.env.local
+.env.*.local
+
+
+
+

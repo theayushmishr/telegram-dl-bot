@@ -1,41 +1,68 @@
-import { spawn } from "child_process";
-import path from "path";
 import fs from "fs";
+import path from "path";
+import { spawn } from "child_process";
 
-export function downloadAudio(url) {
+const ytdlpBinary = path.resolve("./bin/ytdlp");
+const ffmpegBinary = path.resolve("./bin/ffmpeg");
+
+const outputDir = path.resolve("./downloads");
+
+function checkOutputDir() {
+  if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir);
+}
+
+function downloadMedia(url, { audio = false } = {}) {
   return new Promise((resolve, reject) => {
-    const ytdlpBinary = path.resolve("./bin/ytdlp");
-    const ffmpegBinary = path.resolve("./bin/ffmpeg");
+    checkOutputDir();
 
-    // create folder for downloads if not exists
-    const outputDir = path.resolve("./downloads");
-    if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir);
+    const options = [];
 
-    const options = [
-      "-f",
-      "bestaudio",
-      "-x",
-      "--audio-format",
-      "mp3",
-      "--ffmpeg-location",
-      ffmpegBinary,
-      "-o",
-      path.join(outputDir, "%(title)s.%(ext)s"),
-      url,
-    ];
+    if (audio) {
+      options.push(
+        "-f",
+        "bestaudio/best",
+        "-x",
+        "--audio-format",
+        "mp3",
+        "--ffmpeg-location",
+        ffmpegBinary,
+        "--no-keep-video",
+      );
+    } else {
+      options.push(
+        "-f",
+        "best[height<=1080]/best",
+        "--ffmpeg-location",
+        ffmpegBinary,
+        "--merge-output-format",
+        "mp4",
+      );
+    }
+
+    options.push("-o", path.join(outputDir, "%(title)s.%(ext)s"), url);
 
     const child = spawn(ytdlpBinary, options);
-    let downloadedFile = "";
+    let finalFilePath = "";
     let stderrData = "";
 
     child.stdout.on("data", (data) => {
       const text = data.toString();
       console.log(text);
 
-      const match = text.match(
-        /\[(?:download|ExtractAudio|Merger)\] Destination: (.+)/,
-      );
-      if (match) downloadedFile = match[1];
+      if (audio) {
+        const audioMatch = text.match(
+          /\[(ExtractAudio|download)\] Destination: (.+\.mp3)/,
+        );
+        if (audioMatch) finalFilePath = audioMatch[2];
+      } else {
+        const mergerMatch = text.match(
+          /\[Merger\] Merging formats into "(.+\.mp4)"/,
+        );
+        if (mergerMatch) finalFilePath = mergerMatch[1];
+
+        const downloadMatch = text.match(/\[download\] Destination: (.+\.mp4)/);
+        if (downloadMatch && !finalFilePath) finalFilePath = downloadMatch[1];
+      }
     });
 
     child.stderr.on("data", (data) => {
@@ -45,33 +72,31 @@ export function downloadAudio(url) {
     });
 
     child.on("close", (code) => {
-      if (code === 0 && downloadedFile) {
-        return resolve(downloadedFile);
+      if (finalFilePath && fs.existsSync(finalFilePath)) {
+        return resolve(finalFilePath);
       }
 
-      // handle already downloaded case
-      if (/has already been downloaded/i.test(stderrData)) {
-        // Try to extract filename
-        const match = stderrData.match(
-          /has already been downloaded.*?: (.+\.(mp3|webm))/i,
-        );
-        if (match) {
-          const filePath = path.join(
-            outputDir,
-            path.basename(match[1]).replace(".webm", ".mp3"),
-          );
-          if (fs.existsSync(filePath)) {
-            console.log("Already downloaded:", filePath);
-            return resolve(filePath);
-          }
-        }
-
-        // fallback: pick the first mp3 in folder
-        const existing = fs
+      if (code === 0) {
+        const fileExtension = audio ? ".mp3" : ".mp4";
+        const files = fs
           .readdirSync(outputDir)
-          .filter((f) => f.endsWith(".mp3"))
-          .map((f) => path.join(outputDir, f))[0];
-        if (existing) return resolve(existing);
+          .filter((f) => f.endsWith(fileExtension))
+          .map((f) => path.join(outputDir, f))
+          .sort(
+            (a, b) => fs.statSync(b).birthtimeMs - fs.statSync(a).birthtimeMs,
+          );
+
+        if (files.length > 0) return resolve(files[0]);
+      }
+
+      if (/has already been downloaded/i.test(stderrData)) {
+        const fileExtension = audio ? ".mp3" : ".mp4";
+        const files = fs
+          .readdirSync(outputDir)
+          .filter((f) => f.endsWith(fileExtension))
+          .map((f) => path.join(outputDir, f));
+
+        if (files.length > 0) return resolve(files[0]);
       }
 
       reject(new Error(`yt-dlp failed with code ${code}\n${stderrData}`));
@@ -79,4 +104,12 @@ export function downloadAudio(url) {
 
     child.on("error", reject);
   });
+}
+
+export function downloadAudio(url) {
+  return downloadMedia(url, { audio: true });
+}
+
+export function downloadVideo(url) {
+  return downloadMedia(url, { audio: false });
 }

@@ -1,44 +1,55 @@
 import { axiosInstance } from "./axios.js";
 import fs from "fs";
 import FormData from "form-data";
-import { downloadAudio } from "./YtDlp.js";
-import path from "path";
+import { downloadAudio, downloadVideo } from "./YtDlp.js";
+
+async function sendFile(messageObj, filePath, type = "audio") {
+  try {
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`File not found: ${filePath}`);
+    }
+
+    const formData = new FormData();
+    formData.append("chat_id", messageObj.chat.id);
+    formData.append(type, fs.createReadStream(filePath));
+
+    const response = await axiosInstance.post(
+      type === "audio" ? "sendAudio" : "sendVideo",
+      formData,
+      { headers: formData.getHeaders() },
+    );
+
+    await fs.promises.unlink(filePath);
+    return response;
+  } catch (error) {
+    console.error(`Error sending ${type}:`, error);
+
+    try {
+      if (fs.existsSync(filePath)) {
+        await fs.promises.unlink(filePath);
+        console.log(`Deleted file after error: ${filePath}`);
+      }
+    } catch (cleanupErr) {
+      console.error("Error cleaning up file:", cleanupErr.message);
+    }
+
+    await sendMessage(messageObj, `Error sending ${type}: ${error.message}`);
+  }
+}
+
+export async function sendAudio(messageObj, audioPath) {
+  return sendFile(messageObj, audioPath, "audio");
+}
+
+export async function sendVideo(messageObj, videoPath) {
+  return sendFile(messageObj, videoPath, "video");
+}
+
 export function sendMessage(messageObj, messageText) {
   return axiosInstance.get("sendMessage", {
     chat_id: messageObj.chat.id,
     text: messageText,
   });
-}
-
-export async function sendAudio(messageObj, audioPath) {
-  try {
-    if (!fs.existsSync(audioPath)) {
-      throw new Error(`File not found: ${audioPath}`);
-    }
-
-    const formData = new FormData();
-    formData.append("chat_id", messageObj.chat.id);
-    formData.append("audio", fs.createReadStream(audioPath));
-
-    const reponses = await axiosInstance.post("sendAudio", formData, {
-      headers: {
-        "Content-Type": "multipart/form-data",
-      },
-    });
-    await fs.promises.unlink(audioPath);
-    return reponses;
-  } catch (error) {
-    console.error("Error sending audio:", error);
-    try {
-      if (fs.existsSync(audioPath)) {
-        await fs.promises.unlink(audioPath);
-        console.log(`Deleted file after error: ${audioPath}`);
-      }
-    } catch (cleanupErr) {
-      console.error("Error cleaning up file:", cleanupErr.message);
-    }
-    await sendMessage(messageObj, `Error sending audio: ${error.message}`);
-  }
 }
 
 function handleText(messageText) {
@@ -58,12 +69,18 @@ export async function handleMessage(messageObj) {
     switch (command) {
       case "start":
         return sendMessage(messageObj, "Ready to download");
-      case "download":
+      case "downloadAudio":
         if (!url) {
           return sendMessage(messageObj, "Please provide a URL to download.");
         }
         const audioPath = await downloadAudio(url);
         return sendAudio(messageObj, audioPath);
+      case "downloadVideo":
+        if (!url) {
+          return sendMessage(messageObj, "Please provide a URL to download.");
+        }
+        const videoPath = await downloadVideo(url);
+        return sendVideo(messageObj, videoPath);
       default:
         return sendMessage(messageObj, `Unknown command: ${command}`);
     }
